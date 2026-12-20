@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-20
+
 ### Added
 
 - Add microphone-only PCM capture via `ScreenCaptureKit.captureMicrophone()` in macOS 15+ AppKit hosts.
@@ -171,7 +173,8 @@ First **stable** release under [Semantic Versioning](https://semver.org/spec/v2.
 - Stub implementation on non-macOS platforms (throws `UnsupportedError`).
 - Dart SDK constraint `^3.10.0` and dependency set (code_assets, ffi, hooks, meta, native_toolchain_c; mocktail, test for dev).
 
-[Unreleased]: https://github.com/blendfactory/screen-capture-kit/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/blendfactory/screen-capture-kit/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/blendfactory/screen-capture-kit/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/blendfactory/screen-capture-kit/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/blendfactory/screen-capture-kit/compare/v0.0.5...v1.0.0
 [0.0.5]: https://github.com/blendfactory/screen-capture-kit/compare/v0.0.4...v0.0.5
