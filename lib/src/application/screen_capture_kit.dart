@@ -33,6 +33,13 @@ import 'package:screen_capture_kit/src/presentation/capture_stream.dart';
 /// final content = await kit.getShareableContent();
 /// ```
 class ScreenCaptureKit {
+  /// Streams microphone PCM in a macOS 15+ AppKit host with microphone access.
+  ///
+  /// Listening creates a hidden window. No screen or system audio output is
+  /// registered. Cancel the subscription to stop and release the window.
+  /// Pausing drops incoming buffers while the microphone remains active.
+  Stream<CapturedAudio> captureMicrophone() => captureMicrophoneImpl();
+
   /// Retrieves the shareable content (displays, apps, windows) available for
   /// capture.
   ///

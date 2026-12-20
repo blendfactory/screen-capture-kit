@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add microphone-only PCM capture via `ScreenCaptureKit.captureMicrophone()` in macOS 15+ AppKit hosts.
+
 ## [2.0.0] - 2026-09-02
 
 ### Changed

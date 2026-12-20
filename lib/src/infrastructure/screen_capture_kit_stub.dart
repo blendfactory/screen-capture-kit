@@ -5,6 +5,7 @@ import 'package:screen_capture_kit/src/domain/entities/display.dart';
 import 'package:screen_capture_kit/src/domain/entities/shareable_content.dart';
 import 'package:screen_capture_kit/src/domain/entities/window.dart';
 import 'package:screen_capture_kit/src/domain/value_objects/capture/capture_resolution.dart';
+import 'package:screen_capture_kit/src/domain/value_objects/capture/captured_audio.dart';
 import 'package:screen_capture_kit/src/domain/value_objects/capture/captured_frame.dart';
 import 'package:screen_capture_kit/src/domain/value_objects/capture/captured_image.dart';
 import 'package:screen_capture_kit/src/domain/value_objects/capture/content_sharing_picker_mode.dart';
@@ -162,3 +163,7 @@ Future<CaptureStream> startCaptureStreamWithUpdaterImpl(
     'Ensure the native library is built.',
   );
 }
+
+/// Microphone capture requires a macOS host.
+Stream<CapturedAudio> captureMicrophoneImpl() =>
+    throw UnsupportedError('Requires macOS');

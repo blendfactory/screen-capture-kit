@@ -113,3 +113,20 @@ Major capability areas are **implemented** and listed under [Features](#features
 - [Contributing](CONTRIBUTING.md) — setup, tests, and PR guidelines
 - [Domain model](doc/domain-model.md) — aggregate root, entities, and value objects
 - [Intended use cases](doc/intended-use-cases.md) — capture-only scope and typical pipelines
+
+### Microphone-only PCM
+
+In an AppKit host on macOS 15+, obtain microphone permission before listening.
+Provide `NSMicrophoneUsageDescription` and the audio input entitlement when
+required. A private, never-shown window supplies the current-process filter.
+No screen or system audio output is registered. Tested on macOS 27.3.
+A command-line host without a running AppKit event loop is unsupported.
+
+```dart
+final subscription = ScreenCaptureKit().captureMicrophone().listen(onAudio);
+// When all consumers have finished:
+await subscription.cancel();
+```
+
+Use the existing capture stream's `microphoneStream` during screen recording
+to avoid opening a second microphone input.

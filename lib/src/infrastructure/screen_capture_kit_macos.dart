@@ -454,9 +454,10 @@ int _createAndStartNativeStream({
     );
     if (streamId <= 0) {
       _throwLastStreamError(
-        fallback:
-            'Failed to start capture stream. '
-            'Check Screen Recording permission.',
+        fallback: filterId == 0
+            ? 'Failed to start microphone capture.'
+            : 'Failed to start capture stream. '
+                  'Check Screen Recording permission.',
       );
     }
     return streamId;
@@ -1814,3 +1815,93 @@ Future<CaptureStream> startCaptureStreamWithUpdaterImpl(
         : null,
   );
 }
+
+/// Single subscription, with native teardown awaited even on early cancel.
+Stream<CapturedAudio> captureMicrophoneImpl() {
+  if (!Platform.isMacOS) {
+    throw UnsupportedError('Requires macOS');
+  }
+  late final StreamController<CapturedAudio> controller;
+  var cancelled = false;
+  late final Future<void> running;
+  Future<void> pump() async {
+    int? owned;
+    try {
+      final id = await _createAndStartNativeStreamOffCallerIsolate(
+        filterId: 0,
+        width: 0,
+        height: 0,
+        frameRate: 1,
+        srcX: 0,
+        srcY: 0,
+        srcWidth: 0,
+        srcHeight: 0,
+        scalesToFitParam: -1,
+        destX: 0,
+        destY: 0,
+        destWidth: 0,
+        destHeight: 0,
+        preservesAspectRatioParam: -1,
+        showsCursor: 0,
+        queueDepth: 3,
+        capturesAudio: 0,
+        excludesCurrentProcessAudio: 1,
+        captureMicrophone: 1,
+        pixelFormat: 0,
+        colorSpaceName: null,
+        captureResolution: 0,
+      );
+      owned = id;
+      while (!cancelled) {
+        final eventJson = _getNextDelegateJson(id, 0);
+        if (eventJson != null) {
+          final event = _parseDelegateEventJson(eventJson);
+          if (event != null &&
+              event.kind == CaptureStreamDelegateEventKind.didStopWithError) {
+            throw ScreenCaptureKitException(
+              event.errorDescription ?? 'Microphone stopped',
+              code: event.errorCode,
+              domain: event.errorDomain,
+            );
+          }
+        }
+        for (var i = 0; i < _kMaxAudioChunksPerPollBatch; i++) {
+          final json = _getNextMicrophoneJson(id, 0);
+          if (json == null) {
+            break;
+          }
+          if (!controller.isPaused) {
+            final audio = _parseAudioJson(json);
+            if (audio != null) {
+              controller.add(audio);
+            }
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    } on Object catch (error, stack) {
+      if (!cancelled) {
+        controller.addError(error, stack);
+      }
+    } finally {
+      if (owned != null) {
+        await _stopMicrophone(owned);
+      }
+      unawaited(controller.close());
+    }
+  }
+
+  controller = StreamController<CapturedAudio>(
+    onListen: () {
+      running = pump();
+    },
+    onCancel: () {
+      cancelled = true;
+      return running;
+    },
+  );
+  return controller.stream;
+}
+
+Future<void> _stopMicrophone(int id) =>
+    Isolate.run(() => _streamStopAndRelease(id));

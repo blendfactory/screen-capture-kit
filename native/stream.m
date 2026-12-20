@@ -1,4 +1,6 @@
 #import "content_filter.h"
+#import <AppKit/AppKit.h>
+#import <unistd.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreMedia/CoreMedia.h>
@@ -34,6 +36,8 @@ static void ensureCoreGraphicsInit(void) {
   @public
   void* _frameQueue[MAX_RAW_FRAME_QUEUE];
   int   _frameQueueCount;
+  NSWindow* _microphoneWindow;
+  SCWindow* _microphoneTarget;
 }
 @property (nonatomic, strong) dispatch_semaphore_t frameSemaphore;
 @property (nonatomic, assign) BOOL stopped;
@@ -140,6 +144,14 @@ static void ensureCoreGraphicsInit(void) {
 }
 
 - (void)dealloc {
+  [_microphoneTarget release];
+  if (_microphoneWindow) {
+    NSWindow* window = _microphoneWindow;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [window close];
+      [window release];
+    });
+  }
   for (int i = 0; i < _frameQueueCount; i++) {
     free(_frameQueue[i]);
   }
@@ -841,6 +853,49 @@ static void ensureStreamRegistry(void) {
   });
 }
 
+// Called on the start isolate. AppKit work must run on the host main queue.
+// Keep ownership with the frame handler through stop and every failure path.
+static SCContentFilter* microphoneFilter(StreamFrameHandler* owner) {
+  if (@available(macOS 15.0, *)) {
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    dispatch_retain(ready);  // The callback may outlive the wait.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!NSApp) {
+        dispatch_semaphore_signal(ready);
+        dispatch_release(ready);
+        return;
+      }
+      NSWindow* window = [[NSWindow alloc]
+          initWithContentRect:NSMakeRect(0, 0, 120, 60)
+                    styleMask:NSWindowStyleMaskTitled
+                      backing:NSBackingStoreBuffered defer:NO];
+      window.releasedWhenClosed = NO;
+      owner->_microphoneWindow = window;
+      NSInteger number = window.windowNumber;
+      [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:
+          ^(SCShareableContent* content, NSError* error) {
+            for (SCWindow* candidate in content.windows) {
+              if (candidate.windowID == number &&
+                  candidate.owningApplication.processID == getpid()) {
+                owner->_microphoneTarget = [candidate retain];
+                break;
+              }
+            }
+            dispatch_semaphore_signal(ready);
+            dispatch_release(ready);
+          }];
+    });
+    // A bounded wait also covers hosts without a running AppKit loop.
+    long timeout = dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    dispatch_release(ready);
+    if (!timeout && owner->_microphoneTarget) {
+      SCContentFilter* filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:owner->_microphoneTarget];
+      return filter;
+    }
+  }
+  return nil;
+}
+
 /// Creates and starts a capture stream.
 /// frame_rate: target fps; 0 or invalid uses 60.
 /// src_x, src_y, src_width, src_height: source rect in content points; if
@@ -876,10 +931,15 @@ int64_t stream_create_and_start(int64_t filter_id, int width, int height,
   ensureCoreGraphicsInit();
   ensureStreamRegistry();
 
-  SCContentFilter* filter = get_content_filter(filter_id);
+  // Public FilterId values are strictly positive.
+  BOOL microphoneOnly = filter_id == 0 && capture_microphone && !captures_audio;
+  StreamFrameHandler* handler = [[StreamFrameHandler alloc] init];
+  SCContentFilter* filter = microphoneOnly ? microphoneFilter(handler) : get_content_filter(filter_id);
   if (!filter) {
     setLastStreamErrorFromStrings(@"com.screencapturekit.bridge", -1,
-                                  @"Invalid or released content filter.");
+                                  microphoneOnly ? @"Microphone capture requires macOS 15+ and an AppKit window."
+                                                 : @"Invalid or released content filter.");
+    [handler release];
     return 0;
   }
 
@@ -936,7 +996,7 @@ int64_t stream_create_and_start(int64_t filter_id, int width, int height,
 
   StreamDelegateHandler* delegateHandler =
       [[StreamDelegateHandler alloc] initWithStreamId:streamId];
-  StreamFrameHandler* handler = [[StreamFrameHandler alloc] init];
+
   SCStream* stream =
       [[SCStream alloc] initWithFilter:filter
                         configuration:config
@@ -944,22 +1004,24 @@ int64_t stream_create_and_start(int64_t filter_id, int width, int height,
   [filter release];
 
   NSError* addError = nil;
-  dispatch_queue_t queue =
-      dispatch_queue_create("com.screencapturekit.frame", DISPATCH_QUEUE_SERIAL);
-  [stream addStreamOutput:handler
-                    type:SCStreamOutputTypeScreen
-        sampleHandlerQueue:queue
-                     error:&addError];
-  if (addError) {
-    setLastStreamError(addError);
-    dispatch_release(queue);
-    [stream release];
-    [handler release];
-    [delegateHandler release];
-    [config release];
-    return 0;
+  if (!microphoneOnly) {
+    dispatch_queue_t queue =
+        dispatch_queue_create("com.screencapturekit.frame", DISPATCH_QUEUE_SERIAL);
+    [stream addStreamOutput:handler
+                      type:SCStreamOutputTypeScreen
+          sampleHandlerQueue:queue
+                       error:&addError];
+    if (addError) {
+      setLastStreamError(addError);
+      dispatch_release(queue);
+      [stream release];
+      [handler release];
+      [delegateHandler release];
+      [config release];
+      return 0;
+    }
+    handler.sampleHandlerQueue = queue;
   }
-  handler.sampleHandlerQueue = queue;
 
   StreamAudioHandler* audioHandler = nil;
   if (captures_audio) {
@@ -1552,7 +1614,7 @@ void stream_stop_and_release(int64_t stream_id) {
   if (stream) {
     // Remove outputs before stopCapture so no more callbacks are delivered.
     // Per Apple docs: removeStreamOutput disconnects outputs before stopping.
-    if (handler) {
+    if (handler && handler.sampleHandlerQueue) {
       NSError* err = nil;
       [stream removeStreamOutput:handler type:SCStreamOutputTypeScreen error:&err];
       (void)err;
